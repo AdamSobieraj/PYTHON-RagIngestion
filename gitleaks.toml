@@ -1,0 +1,21 @@
+# Gitleaks configuration for PYTHON-RagIngestion.
+#
+# Extends gitleaks' default ruleset — every built-in secret rule stays active —
+# and adds an allowlist for the INTENTIONAL secret-looking fixtures used by the
+# PII/secret-masking test suites. Those tests must contain tokens such as
+# `api_key=...`, `password: ...` and `Bearer ...` so they can assert the maskers
+# redact them; they are test data, not real credentials.
+#
+# CI references this explicitly: `gitleaks detect ... --config gitleaks.toml ...`
+
+title = "PYTHON-RagIngestion gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Intentional secret-pattern fixtures in the masking/logging test suites"
+paths = [
+  '''tests/unit/test_masking\.py''',
+  '''tests/unit/test_logging_setup\.py''',
+]

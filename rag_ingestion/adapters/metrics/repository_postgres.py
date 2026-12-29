@@ -757,7 +757,7 @@ class PostgresMetricsRepository(IMetricsRepository):
             return []
 
     def close(self) -> None:
-        """Implementation: close connections"""
-        if self._pool:
+        """Implementation: close connections (idempotent)"""
+        if self._pool is not None and not self._pool.closed:
             self._pool.closeall()
             logger.info("PostgreSQL pool closed")

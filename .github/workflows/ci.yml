@@ -91,8 +91,10 @@ jobs:
           sudo install /tmp/gitleaks /usr/local/bin/gitleaks
 
       - name: Scan commit history for secrets (gitleaks)
+        # --config gitleaks.toml extends the default ruleset and allowlists the
+        # intentional secret-pattern fixtures in the masking/logging test suites.
         # --redact masks detected values so they are not echoed into logs.
-        run: gitleaks detect --source . --redact --no-banner --verbose --exit-code 1
+        run: gitleaks detect --source . --config gitleaks.toml --redact --no-banner --verbose --exit-code 1
 
       - uses: astral-sh/setup-uv@v7
         with:

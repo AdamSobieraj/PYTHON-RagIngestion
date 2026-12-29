@@ -90,7 +90,7 @@ class GenerationMetrics:
     tokens_used: int | None = None
     latency_ms: int | None = None
     cost: float | None = None
-    timestamp: str | None = None
+    timestamp: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
