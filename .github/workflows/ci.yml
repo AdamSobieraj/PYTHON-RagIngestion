@@ -161,15 +161,18 @@ jobs:
 
   sonarqube:
     name: SonarQube analysis
-    # Conditional: only runs when the repo has a SONAR_HOST_URL variable and
-    # a SONAR_TOKEN secret configured.
-    if: vars.SONAR_HOST_URL != '' && secrets.SONAR_TOKEN != ''
+    # Conditional: runs only when the repo has a SONAR_HOST_URL variable AND a
+    # SONAR_TOKEN secret (Settings > Secrets and variables > Actions).
+    # A job-level `if` can read `vars` (non-secret config) but NOT `secrets`, so
+    # the token presence is guarded at step level below (where `secrets` is valid).
+    if: vars.SONAR_HOST_URL != ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
       - name: SonarQube scan
+        if: secrets.SONAR_TOKEN != ''
         uses: SonarSource/sonarqube-scan-action@v9
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
