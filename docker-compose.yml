@@ -1,0 +1,37 @@
+# Local development infrastructure (CLAUDE.md: the same images back tests and
+# local dev, so "works in test" == "works locally").
+#
+# Image tags are pinned in tests/containers.py (single source of truth) and
+# validated against this file by tests/unit/test_compose_tags.py — do not
+# edit tags here directly.
+#
+# Usage: docker compose up -d
+#   Qdrant REST:  http://localhost:6333
+#   Postgres:      postgresql://postgres:postgres@localhost:5432/rag_metrics
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.21.0
+    ports:
+      - "6333:6333"
+    volumes:
+      - qdrant_data:/qdrant/storage
+
+  postgres:
+    image: postgres:16.16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: rag_metrics
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+volumes:
+  qdrant_data:
+  postgres_data:

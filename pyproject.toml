@@ -1,0 +1,120 @@
+[project]
+name = "PYTHON-RagIngestion"
+version = "0.1.0"
+description = "RAG ingestion (ETL) service: load (S3/local) → chunk → embed → Qdrant, plus chunking experiments"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "langchain-core>=1.2.7",
+    "langchain-openai>=1.1.7",
+    "langchain-text-splitters>=1.1.0",
+    "qdrant-client>=1.16.2",
+    "boto3>=1.42.49",
+    "psycopg2-binary>=2.9.9",
+    "python-dotenv>=1.2.1",
+    "PyYAML>=6.0",
+    # httpx replaces requests (project stack rule: httpx for outbound HTTP).
+    # Justification: the template's fixed stack; httpx is also already a
+    # transitive dependency (qdrant-client), so no new ecosystem surface.
+    "httpx>=0.27",
+    "scipy>=1.17.0",
+    "pydantic>=2",
+    "structlog>=26.1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "mypy>=2.5.0",
+    "pytest>=8.0.0",
+    "pytest-cov>=7.1.0",      # coverage thresholds for pure-logic modules (see below)
+    "ruff>=0.17.8",
+    "testcontainers>=4.16.0", # Docker tier of tests/contracts; tags pinned in tests/containers.py
+    "moto[s3]>=5.2.7",        # in-process S3 mock for DocumentLoader contracts (no Docker needed)
+    "types-pyyaml>=6.0.12.20261226",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["rag_ingestion"]
+
+# --- ruff: lint + format (single tool, replaces flake8/black/isort) ---
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = [
+    "E", "W",     # pycodestyle
+    "F",           # pyflakes
+    "I",           # isort
+    "UP",          # pyupgrade
+    "B",           # flake8-bugbear
+    "T20",         # ban print() in library/production code
+    "SIM",         # flake8-simplify
+    "C4",          # flake8-comprehensions
+    "RUF",         # ruff-specific rules
+]
+# Justification for each ignore lives here, not as inline noqa.
+ignore = [
+    "E501",        # line length handled by formatter
+    "SIM108",      # ternary suggestion is not always more readable
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Manual verification/experiment scripts and CLI tools: stdout IS the report
+# interface, so print() is the intended output channel there (T201); several
+# bootstrap sys.path before imports (E402) or use dense one-liners (E702).
+# Production paths (pipeline, adapters, textchunker, evaluation) must stay clean.
+"tests/manual/*" = ["T201", "E402", "E702", "E722", "RUF059", "SIM105"]
+"rag_ingestion/manual_metrics/*" = ["T201", "E402", "E702", "SIM105"]
+"rag_ingestion/tools/*" = ["T201"]
+"rag_ingestion/metrics/init_metrics_db.py" = ["T201"]  # CLI script: stdout is the interface
+
+[tool.ruff.format]
+quote-style = "preserve"  # existing code mixes quotes; don't churn on format alone
+
+# --- mypy: strict mode, scoped per maturity ---
+[tool.mypy]
+strict = true
+python_version = "3.12"
+# Phase 1 scope: pure-logic modules must be fully typed now; the rest
+# widens as modules move behind ports (Phase 3). Each entry below is a
+# deliberate ramp-up, not a permanent exception.
+files = [
+    "rag_ingestion/config_loader.py",
+    "rag_ingestion/MetadataModels.py",
+    "rag_ingestion/textchunker",
+    "rag_ingestion/evaluation",
+    "rag_ingestion/observability",
+    # Phase 3: ports are pure contracts (zero infrastructure imports) and the
+    # clock adapter is pure logic — both must be strict-clean now. Moved
+    # legacy adapters (embeddings/vectorstore/loaders/metrics) join as they
+    # get annotation-cleaned (Phase 4+).
+    "rag_ingestion/ports",
+    "rag_ingestion/adapters/clock",
+]
+# tests/unit joins the mypy scope in a later phase (annotation cleanup).
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit", "tests/contracts"]
+markers = [
+    "live: hits real third-party services (Qdrant/S3/LLM); never run in CI",
+]
+
+# --- coverage: thresholds for pure-logic modules (CLAUDE.md: 90%, one place) ---
+# Enforced by `make check` / CI via `pytest --cov` (source below). The Docker
+# tier (Testcontainers) skips gracefully when no daemon is reachable, so the
+# gate stays green locally without Docker; CI runners execute it for real.
+[tool.coverage.run]
+source = [
+    "rag_ingestion.observability",
+    "rag_ingestion.config_loader",
+    "rag_ingestion.MetadataModels",
+]
+
+[tool.coverage.report]
+fail_under = 90
+precision = 1
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

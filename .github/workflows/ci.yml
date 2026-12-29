@@ -1,0 +1,181 @@
+name: CI
+
+# Production gate for PYTHON-RagIngestion:
+#   test       - lockfile check + frozen install + syntax + import check
+#                + quality gates: ruff format --check, ruff check, mypy
+#                + unit tests (tests/unit) + port contract suites (tests/contracts;
+#                Testcontainers legs — Qdrant/Postgres — run on the runner's Docker);
+#                coverage thresholds enforced for pure-logic modules (pyproject);
+#                tests/manual holds scripts requiring live Qdrant/S3 — not CI tests
+#   security   - gitleaks (full git history), pip-audit (locked deps),
+#                Trivy filesystem scan (repo + uv.lock)
+#   docker     - Dockerfile build + Trivy image scan (HIGH/CRITICAL = fail)
+#   sonarqube  - CONDITIONAL: runs only when the repo has a SONAR_HOST_URL
+#                variable and a SONAR_TOKEN secret (Settings > Secrets and
+#                variables > Actions). Quality gate is enforced server-side.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write  # SARIF upload (trivy)
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: uv sync + testy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      # Lockfile must stay in sync with pyproject (Docker builds from uv.lock).
+      - name: Verify lockfile is in sync
+        run: uv lock --check
+
+      - name: Install dependencies (frozen)
+        run: uv sync --frozen --extra dev
+
+      - name: Syntax check
+        run: uv run python -m compileall -q rag_ingestion
+
+      - name: Import smoke test
+        run: uv run python -c "import rag_ingestion; print('import OK')"
+
+      # Quality gates (CLAUDE.md): single tool for lint+format, mypy strict.
+      - name: Ruff format check
+        run: uv run ruff format --check
+
+      - name: Ruff check
+        run: uv run ruff check
+
+      - name: Mypy (strict)
+        run: uv run mypy
+
+      # tests/manual scripts (test_script_view_entries.py etc.) have no
+      # test_* functions — pytest collection covers only testpaths (unit +
+      # contracts). Coverage: 90% thresholds for pure-logic modules
+      # (pyproject [tool.coverage.report]); Testcontainers legs (Qdrant/
+      # Postgres) run here on the runner's real Docker.
+      - name: Run unit + contract tests (coverage thresholds enforced)
+        run: uv run pytest -q --cov --cov-report=term
+
+  security:
+    name: gitleaks + pip-audit + trivy
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # gitleaks scans the full git history
+
+      - name: Install gitleaks
+        run: |
+          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o /tmp/gitleaks.tar.gz
+          # Verify the download against the checksum published on the release
+          # page — a corrupted or tampered binary must never run.
+          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tar.gz' | sha256sum --check -
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          sudo install /tmp/gitleaks /usr/local/bin/gitleaks
+
+      - name: Scan commit history for secrets (gitleaks)
+        # --redact masks detected values so they are not echoed into logs.
+        run: gitleaks detect --source . --redact --no-banner --verbose --exit-code 1
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      # pip-audit is installed ephemerally (--with), so it audits the exact
+      # locked dependencies without adding a permanent dependency.
+      - name: Dependency audit (pip-audit)
+        run: uv run --with pip-audit pip-audit
+
+      - name: Trivy filesystem scan (repository + lockfile)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          ignore-unfixed: true
+          format: sarif
+          output: trivy-filesystem.sarif
+
+      - name: Publish filesystem scan report
+        if: always()
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: trivy-filesystem.sarif
+          category: trivy-filesystem
+
+  docker:
+    name: Docker build + trivy image scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build image (no push — CI only validates the build)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: python-rag-ingestion:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Trivy image scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: python-rag-ingestion:ci
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          ignore-unfixed: true
+          format: sarif
+          output: trivy-image.sarif
+
+      - name: Publish image scan report
+        if: always()
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: trivy-image.sarif
+          category: trivy-image
+
+  sonarqube:
+    name: SonarQube analysis
+    # Conditional: only runs when the repo has a SONAR_HOST_URL variable and
+    # a SONAR_TOKEN secret configured.
+    if: vars.SONAR_HOST_URL != '' && secrets.SONAR_TOKEN != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: SonarQube scan
+        uses: SonarSource/sonarqube-scan-action@v9
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}
+        with:
+          args: >
+            -Dsonar.projectKey=rag-ingestion
+            -Dsonar.projectName=PYTHON-RagIngestion
+            -Dsonar.sources=rag_ingestion
