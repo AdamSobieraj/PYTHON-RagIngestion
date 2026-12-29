@@ -1,6 +1,14 @@
 # PYTHON-RagIngestion — RAG ingestion (ETL) service
 FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim
 
+# Refresh base OS packages to the latest bookworm-security revisions. This clears
+# the fixed HIGH/CRITICAL CVEs Trivy reports for the base image (openssl, zlib,
+# zstd, perl, gnutls, util-linux, shadow-utils). Runs as root, before USER app.
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
 # Install local CA certificates (homelab S3/Qdrant)
 COPY root-ca.pem /usr/local/share/ca-certificates/localca.crt
 RUN update-ca-certificates
