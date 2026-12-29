@@ -9,14 +9,21 @@ RUN apt-get update \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
-# The base image ships pip 25.0.1 and setuptools 70.3.0, both flagged by Trivy.
-# pip: CVE-2026-8643 is scored HIGH (via multi-vendor severities) + 5 LOW/MEDIUM,
-# all fixed in pip >= 26.2.0. setuptools: CVE-2025-47273 is HIGH (fixed 78.1.1),
-# plus CVE-2026-59890 (fixed 83.0.0) and GHSA-xmj3-9gf7-h52w (fixed 84.1.0).
-# Dependencies are installed with `uv`, not pip/setuptools, but we upgrade both
-# so the shipped image is clean (a bare `setuptools>=84.1.0` install pulls no
-# runtime extras). Runs as root, before `USER app`.
-RUN python -m pip install --upgrade "pip>=26.2.0" "setuptools>=84.1.0"
+# The base `uv` image ships pip 25.0.1, which (a) carries its own CVE
+# (CVE-2026-8643, scored HIGH via multi-vendor severities) and (b) vendors a copy
+# of setuptools 70.3.0 inside `pip/_vendor/` (CVE-2025-47273 HIGH, CVE-2026-59890,
+# GHSA-xmj3-9gf7-h52w). That vendored copy is the "setuptools" finding Trivy's
+# image scan reports. This service installs its dependencies with `uv`, not pip,
+# and never invokes pip at runtime, so pip is dead weight here. Upgrading pip in
+# place would NOT clear it: pip's self-upgrade leaves the previous `_vendor` tree
+# behind (the stale `vendor.txt`, `pkg_resources/` and `bom.cdx.json` all keep
+# referencing setuptools 70.3.0), so the vulnerable copy survives. Removing pip
+# entirely is the clean fix — it drops both pip's own CVE and the vendored
+# setuptools in one step. Runs as root, before `USER app`.
+RUN sp=$(python -c 'import site; print(site.getsitepackages()[0])') \
+    && rm -rf "$sp/pip" \
+    && find "$sp" -maxdepth 1 -name 'pip-*.dist-info' -exec rm -rf {} + \
+    && rm -f /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.12
 
 # Install local CA certificates (homelab S3/Qdrant)
 COPY root-ca.pem /usr/local/share/ca-certificates/localca.crt
