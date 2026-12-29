@@ -9,11 +9,14 @@ RUN apt-get update \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
-# The base image ships pip 25.0.1, which Trivy flags: CVE-2026-8643 is scored
-# HIGH (via multi-vendor severities) and 5 more are LOW/MEDIUM — all fixed in
-# pip >= 26.2.0. Dependencies are installed with `uv`, not pip, but we upgrade
-# pip so the shipped image is clean. Runs as root, before `USER app`.
-RUN python -m pip install --upgrade "pip>=26.2.0"
+# The base image ships pip 25.0.1 and setuptools 70.3.0, both flagged by Trivy.
+# pip: CVE-2026-8643 is scored HIGH (via multi-vendor severities) + 5 LOW/MEDIUM,
+# all fixed in pip >= 26.2.0. setuptools: CVE-2025-47273 is HIGH (fixed 78.1.1),
+# plus CVE-2026-59890 (fixed 83.0.0) and GHSA-xmj3-9gf7-h52w (fixed 84.1.0).
+# Dependencies are installed with `uv`, not pip/setuptools, but we upgrade both
+# so the shipped image is clean (a bare `setuptools>=84.1.0` install pulls no
+# runtime extras). Runs as root, before `USER app`.
+RUN python -m pip install --upgrade "pip>=26.2.0" "setuptools>=84.1.0"
 
 # Install local CA certificates (homelab S3/Qdrant)
 COPY root-ca.pem /usr/local/share/ca-certificates/localca.crt
